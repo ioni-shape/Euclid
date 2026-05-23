@@ -243,6 +243,11 @@ private extension BSP {
         var stack = [(node: 0, polygons: polygons)]
         while let (node, polygons) = stack.popLast(), !isCancelled() {
             var front = [Polygon](), back = [Polygon]()
+            // Most polygons end up in one bucket, but reserving the upper bound
+            // for both kills the geometric regrowth (~log2(n) reallocs + ~2x
+            // memmove on append) that the profile attributed ~13s of CPU to.
+            front.reserveCapacity(polygons.count)
+            back.reserveCapacity(polygons.count)
             for polygon in polygons {
                 let plane = nodes[node].plane
                 switch polygon.compare(with: plane) {
