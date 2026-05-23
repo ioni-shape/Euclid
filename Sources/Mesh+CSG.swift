@@ -838,58 +838,28 @@ private extension Mesh {
         using fn: (Mesh, Mesh, CancellationHandler) -> Mesh,
         _ isCancelled: CancellationHandler
     ) -> Mesh {
-        let arr = Array(meshes)
+        var arr = Array(meshes)
         if arr.count <= 1 {
             return arr.first ?? .empty
         }
-
-        // Partition meshes into connected components by direct bounds
-        // intersection. Two meshes in different components are independent —
-        // neither will absorb the other in the sequential `reduce` algorithm —
-        // so each component can be reduced in parallel. The cross-component
-        // cleanup at the end handles the hull-expansion case (merging two
-        // intersecting meshes can extend their hull bounds enough to overlap
-        // a third mesh that neither intersected directly).
-        var parent = Array(0..<arr.count)
-        func find(_ x: Int) -> Int {
-            var x = x
-            while parent[x] != x {
-                parent[x] = parent[parent[x]]
-                x = parent[x]
+        // Tree-style pairwise reduction: union K meshes in ⌈log2 K⌉ parallel
+        // phases instead of K-1 sequential steps. Union is associative and
+        // commutative, so any pairing produces the same final mesh; pairs whose
+        // bounds happen not to intersect take the fast polygon-concat path
+        // inside fn, so we don't waste work on disconnected pairs.
+        while arr.count > 1 {
+            let pairCount = arr.count / 2
+            let leftover: Mesh? = arr.count.isMultiple(of: 2) ? nil : arr[arr.count - 1]
+            arr = withoutActuallyEscaping(isCancelled) { isCancelled in
+                parallelMap(pairCount) { i in
+                    fn(arr[i * 2], arr[i * 2 + 1], isCancelled)
+                }
             }
-            return x
-        }
-        for i in 0..<arr.count {
-            for j in (i + 1)..<arr.count where arr[i].bounds.intersects(arr[j].bounds) {
-                let ri = find(i), rj = find(j)
-                if ri != rj { parent[ri] = rj }
+            if let leftover {
+                arr.append(leftover)
             }
         }
-        var groupsByRoot: [Int: [Mesh]] = [:]
-        for (idx, m) in arr.enumerated() {
-            groupsByRoot[find(idx), default: []].append(m)
-        }
-        let groups = Array(groupsByRoot.values)
-
-        // Reduce each component in parallel using the existing sequential algorithm.
-        var reduced: [Mesh] = parallelMap(groups.count) { gi in
-            var group = groups[gi]
-            var i = 0
-            while i < group.count {
-                _ = reduce(&group, at: i, using: fn, isCancelled)
-                i += 1
-            }
-            return .merge(group)
-        }
-
-        // Final sequential pass picks up any cross-component overlaps that
-        // emerged when intra-component merges grew their hull bounds.
-        var i = 0
-        while i < reduced.count {
-            _ = reduce(&reduced, at: i, using: fn, isCancelled)
-            i += 1
-        }
-        return .merge(reduced)
+        return arr[0]
     }
 
     /// Merge each intersecting mesh after i into the mesh at index i using fn
