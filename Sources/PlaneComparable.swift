@@ -195,18 +195,19 @@ extension Mesh: PlaneComparable {
 extension PlaneComparison {
     /// Create a `PlaneComparison` from a distance
     /// - Parameter distance: The distance between an object and plane.
+    @inline(__always)
     init(signedDistance: Double) {
-        switch signedDistance {
-        case ..<(-planeEpsilon): self = .back
-        case ...planeEpsilon: self = .coplanar
-        default: self = .front
-        }
+        self = signedDistance < -planeEpsilon ? .back
+            : signedDistance > planeEpsilon ? .front
+            : .coplanar
     }
 
     /// A cumulative comparison.
     /// - Parameter other: A comparison to combine with the receiver.
+    @inline(__always)
     func union(_ other: PlaneComparison) -> PlaneComparison {
-        PlaneComparison(rawValue: rawValue | other.rawValue)!
+        // OR of two values in 0...3 is always in 0...3, so the failable init can't return nil.
+        PlaneComparison(rawValue: rawValue | other.rawValue).unsafelyUnwrapped
     }
 }
 
