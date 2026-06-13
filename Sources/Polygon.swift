@@ -691,11 +691,38 @@ extension Collection<Polygon> {
             points.insert(edge.end)
         }
         var polygons = Array(self)
+        // Points are sorted by x (then y, z) — see Vector.<. Two-stage prune per
+        // polygon instead of scanning every point (the old O(polygons × points)
+        // loop):
+        //   1. Binary-search the polygon's x-slab, so we only visit points whose
+        //      x can reach its bounds.
+        //   2. Inside the slab, apply a true 3D AABB test before calling
+        //      insertEdgePoint. (The stock `Bounds.intersects(point)` is
+        //      `(min...max).contains(point)` — a *lexicographic* test that admits
+        //      any point sharing the x-range regardless of y/z, so it fires
+        //      insertEdgePoint's O(vertices) scan on far-away points. Those points
+        //      never lie on an edge, so insertEdgePoint rejects them anyway —
+        //      filtering them here is behaviour-preserving but skips the work.)
+        // insertEdgePoint only adds a collinear vertex on an existing edge, so a
+        // polygon's bounds never grow — the snapshot taken here stays valid.
         let sortedPoints = points.sorted()
         for i in polygons.indices {
             let bounds = polygons[i].bounds.inset(by: -epsilon)
-            for point in sortedPoints where bounds.intersects(point) {
-                _ = polygons[i].insertEdgePoint(point)
+            if bounds.hasNegativeVolume { continue }
+            let bmin = bounds.min, bmax = bounds.max
+            // First index whose x reaches the polygon's x-slab (lower bound).
+            var lo = 0, hi = sortedPoints.count
+            while lo < hi {
+                let mid = (lo + hi) >> 1
+                if sortedPoints[mid].x < bmin.x { lo = mid + 1 } else { hi = mid }
+            }
+            while lo < sortedPoints.count {
+                let p = sortedPoints[lo]
+                if p.x > bmax.x { break }
+                if p.y >= bmin.y, p.y <= bmax.y, p.z >= bmin.z, p.z <= bmax.z {
+                    _ = polygons[i].insertEdgePoint(p)
+                }
+                lo += 1
             }
         }
         return polygons
