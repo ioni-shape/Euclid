@@ -826,7 +826,9 @@ func batch<T, U>(
         return fn(elements)
     }
     #if DEBUG
-    print("batch: \(batchSize)×\(batchCount)/\(cpuCores)")
+    // stderr, not stdout: keeps this batching diagnostic out of the way of
+    // tools that parse stdout (e.g. vacuum-cli's --json export/mesh/verify).
+    FileHandle.standardError.write(Data("batch: \(batchSize)×\(batchCount)/\(cpuCores)\n".utf8))
     #endif
     let parts = stride(from: 0, to: elements.count, by: batchSize).map {
         Array(elements[$0 ..< min($0 + batchSize, elements.count)])
